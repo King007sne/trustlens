@@ -18,6 +18,7 @@ export function localImages(ttlMs: number): ImageStore {
   let lastSweep = 0;
   return {
     kind: "local",
+    directUpload: null,
     async put(id, buf, mime) {
       await ensure();
       await fs.writeFile(path.join(IMAGES, `${id}.bin`), buf);

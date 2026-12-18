@@ -33,7 +33,17 @@ export function Inspector() {
           const slot = await postJson("/api/upload", { type: input.type, size: input.size });
           const slotJson = await slot.json();
           if (!slot.ok) throw new Error(slotJson.error ?? "Upload failed");
-          if (slotJson.mode === "presigned") {
+          if (slotJson.mode === "blob") {
+            // Vercel Blob client upload; loaded only when needed.
+            const { upload } = await import("@vercel/blob/client");
+            await upload(slotJson.pathname, input, {
+              access: "public",
+              handleUploadUrl: "/api/upload/blob",
+              clientPayload: slotJson.ticket,
+              contentType: input.type,
+            });
+            res = await postJson("/api/analyze", { uploadId: slotJson.id, name: input.name });
+          } else if (slotJson.mode === "presigned") {
             const put = await fetch(slotJson.url, { method: "PUT", body: input, headers: { "Content-Type": input.type } });
             if (!put.ok) throw new Error("Upload failed. Please try again.");
             res = await postJson("/api/analyze", { uploadId: slotJson.id, name: input.name });

@@ -6,7 +6,9 @@ export interface StoredImage {
 }
 
 export interface ImageStore {
-  kind: "local" | "r2";
+  kind: "local" | "r2" | "blob";
+  /** How the browser uploads files: PUT to a presigned URL (R2), Vercel Blob's client upload, or through /api/analyze. */
+  directUpload: "presigned-put" | "vercel-blob" | null;
   put(id: string, buf: Buffer, mime: string): Promise<void>;
   get(id: string): Promise<StoredImage | null>;
   remove(id: string): Promise<void>;
@@ -21,7 +23,7 @@ export interface ImageStore {
 }
 
 export interface DataStore {
-  kind: "local" | "supabase";
+  kind: "local" | "supabase" | "postgres";
   saveReport(r: Report): Promise<void>;
   loadReport(id: string): Promise<Report | null>;
   /** Records one check of a file; returns how often it had been checked before. */

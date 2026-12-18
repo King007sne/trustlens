@@ -1,15 +1,19 @@
 /**
- * Step 1 of a file check when images live in R2: take a free check from the quota and hand
- * back a short-lived URL the browser PUTs the file to directly. This keeps large photos out of
- * the serverless function, whose request body is capped at 4.5 MB on Vercel.
- * When no direct-upload store is configured, answers { mode: "direct" } and the browser posts
- * the file to /api/analyze as multipart instead.
+ * Step 1 of a file check: validate the file, take a free check from the quota, and tell the
+ * browser how to upload it.
+ *   - { mode: "blob", id, pathname, ticket }  → Vercel Blob client upload via /api/upload/blob
+ *   - { mode: "presigned", id, url }          → PUT straight to R2
+ *   - { mode: "direct" }                      → post the file to /api/analyze (local dev)
+ * Direct-to-storage uploads keep large photos out of the function, whose request body is
+ * capped at 4.5 MB on Vercel.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { newId } from "@/lib/ids";
 import { MAX_BYTES } from "@/lib/safeFetch";
 import { ACCEPTED_TYPES, clientIp } from "@/lib/clientIp";
-import { FREE_CHECKS, presignUpload, takeQuota } from "@/lib/store";
+import { issueTicket } from "@/lib/ticket";
+import { blobPath } from "@/lib/storage/blob";
+import { FREE_CHECKS, directUploadMode, presignUpload, takeQuota } from "@/lib/store";
 
 export const runtime = "nodejs";
 
@@ -20,9 +24,8 @@ export async function POST(req: NextRequest) {
   if (!ACCEPTED_TYPES.includes(type)) return NextResponse.json({ error: "Please use a JPG, PNG or WebP image." }, { status: 400 });
   if (!(size > 0) || size > MAX_BYTES) return NextResponse.json({ error: "Image is larger than 15 MB." }, { status: 400 });
 
-  const id = newId();
-  const url = await presignUpload(id);
-  if (!url) return NextResponse.json({ mode: "direct" });
+  const mode = directUploadMode();
+  if (!mode) return NextResponse.json({ mode: "direct" });
 
   const quota = await takeQuota(clientIp(req));
   if (!quota.ok) {
@@ -31,5 +34,11 @@ export async function POST(req: NextRequest) {
       { status: 429 },
     );
   }
+
+  const id = newId();
+  if (mode === "vercel-blob") {
+    return NextResponse.json({ mode: "blob", id, pathname: blobPath(id), ticket: issueTicket(id), remaining: quota.remaining });
+  }
+  const url = await presignUpload(id);
   return NextResponse.json({ mode: "presigned", id, url, remaining: quota.remaining });
 }

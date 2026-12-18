@@ -29,40 +29,47 @@ shown as "not enabled" and never faked.
 
 ## Storage
 
-| What | Local (dev) | Production |
-|---|---|---|
-| Reports, file-hash history, daily quota | `.data/` + memory | **Supabase** Postgres (`supabase/migrations/001_init.sql`) |
-| Uploaded images | `.data/images` | **Cloudflare R2**, deleted after 24 h by a lifecycle rule |
+| What | Local (dev) | Production (default) | Also supported |
+|---|---|---|---|
+| Reports, file-hash history, daily quota | `.data/` + memory | **Neon** Postgres (`db/schema.sql`) | Supabase (`supabase/migrations/001_init.sql`) |
+| Uploaded images | `.data/images` | **Vercel Blob**, deleted after 1 day (`ttlDays`) | Cloudflare R2 + lifecycle rule |
 
-Each backend switches on when its environment variables are set (`src/lib/store.ts`). On Vercel the app refuses to
-start a check without them, rather than writing to a disk that disappears.
+Each backend switches on when its environment variables are set (`src/lib/store.ts`): `DATABASE_URL` (or
+`POSTGRES_URL`) for Neon, `BLOB_READ_WRITE_TOKEN` for Blob, then the Supabase and R2 variables. On Vercel the app
+refuses to start a check without storage, rather than writing to a disk that disappears.
 
 **How an upload works in production.** Vercel caps request and response bodies at 4.5 MB, and phone photos are
-often bigger. So the browser asks `/api/upload` for a 10-minute signed URL, which also takes one check from the
-quota, and PUTs the file **straight to R2**. It then calls `/api/analyze` with the upload id. Receipt images are
-served by redirecting to a 1-hour signed R2 link. Image bytes never pass through a function's request or response.
+often bigger. So the browser asks `/api/upload`, which takes one check from the quota and returns a signed
+10-minute upload ticket. With that ticket `/api/upload/blob` issues a Blob client token for exactly one path,
+`uploads/<id>`, limited to JPG/PNG/WebP up to 15 MB, and the browser uploads **straight to Blob**. It then calls
+`/api/analyze` with the upload id. Receipt images are served by redirecting to the Blob URL. (With R2 instead, the
+browser PUTs to a 10-minute presigned R2 URL.)
 
 ## Deploy to Vercel
 
-1. **Supabase.** Create a project. Open SQL Editor, paste `supabase/migrations/001_init.sql` and run it.
-   From Project Settings → API, copy the project URL and the `service_role` key.
-2. **Cloudflare R2.** Create a bucket (e.g. `trustlens-uploads`).
-   - *Settings → Object lifecycle rules:* add a rule for prefix `uploads/` that deletes objects after **1 day**.
-   - *Settings → CORS policy:* paste `r2-cors.json`, with your real domain in `AllowedOrigins`.
-   - *R2 → Manage API tokens:* create a token with **Object Read & Write** on this bucket only. Copy the access key
-     id, the secret and your account id.
-3. **Vercel.** Push this folder to a GitHub repo and import it in Vercel (framework: Next.js, root: this folder).
-   Add every variable from `.env.example` under Settings → Environment Variables, and set `PUBLIC_BASE_URL` to the
-   Vercel URL (later, your own domain). Deploy.
-4. **Domain (optional).** Vercel → Settings → Domains → add yours and follow the DNS instructions. Then update
-   `PUBLIC_BASE_URL`, the R2 CORS origins and `TRUSTLENS_URL` in `extension/background.js`.
+1. **Vercel project.** Import the GitHub repo in Vercel (framework: Next.js).
+2. **Database.** `vercel integration add neon`, then run `db/schema.sql` once against `DATABASE_URL`
+   (Neon console → SQL Editor works).
+3. **Images.** `vercel blob create-store trustlens-images --access public --yes` (connects it to the project).
+4. **Settings.** Add `IP_HASH_SALT` (a long random string) and `PUBLIC_BASE_URL` (your Vercel URL, later your
+   domain). Push to `main` to deploy.
+5. **Domain (optional).** Vercel → Settings → Domains. Then update `PUBLIC_BASE_URL` and `TRUSTLENS_URL` in
+   `extension/background.js`.
+
+<details><summary>Using Supabase and Cloudflare R2 instead</summary>
+
+- **Supabase:** run `supabase/migrations/001_init.sql` in the SQL Editor; set `SUPABASE_URL` and
+  `SUPABASE_SERVICE_ROLE_KEY` (and leave `DATABASE_URL` unset).
+- **R2:** create a bucket with a 1-day lifecycle rule on `uploads/`, paste `r2-cors.json` as its CORS policy, create
+  an Object Read & Write token, and set the `R2_*` variables (and leave `BLOB_READ_WRITE_TOKEN` unset).
+</details>
 
 ## Privacy & limits
 
 - Uploaded images are deleted after `IMAGE_TTL_HOURS` (default 24). Reports keep only the hash and findings.
 - `FREE_CHECKS_PER_DAY` (default 3) per IP per UTC day. Only a salted hash of the IP is stored.
-- Supabase tables have row-level security on and no policies, and the SQL functions are revoked from `anon`.
-  Only the server, using the service-role key, can touch the data.
+- The database is only reachable with the server-side connection string; nothing is exposed to the browser.
+  (With Supabase, tables have row-level security on and the functions are revoked from `anon`.)
 - URL fetching blocks private and loopback addresses (SSRF guard), follows at most 3 redirects, and stops at 15 MB.
 
 ## Browser extension

@@ -27,6 +27,7 @@ export function r2Images(cfg: R2Config, ttlMs: number): ImageStore {
 
   return {
     kind: "r2",
+    directUpload: "presigned-put",
     async put(id, buf, mime) {
       const res = await aws.fetch(objectUrl(id), {
         method: "PUT",

@@ -1,15 +1,21 @@
 /**
  * Storage facade. Backends are chosen from environment variables:
- *   - Supabase (reports, hash index, quota) when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set
- *   - Cloudflare R2 (uploaded images) when the R2_* variables are set
- *   - otherwise local disk under .data/ (development only)
+ *   Data (reports, hash index, quota), first match wins:
+ *     - Postgres (Neon) when DATABASE_URL or POSTGRES_URL is set
+ *     - Supabase when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set
+ *   Images, first match wins:
+ *     - Vercel Blob when BLOB_READ_WRITE_TOKEN is set
+ *     - Cloudflare R2 when the R2_* variables are set
+ *   Otherwise local disk under .data/ (development only).
  */
 import { createHash } from "crypto";
 import type { Report } from "./types";
 import type { DataStore, ImageStore } from "./storage/types";
 import { localData, localImages } from "./storage/local";
 import { supabaseData } from "./storage/supabase";
+import { postgresData } from "./storage/postgres";
 import { r2Images } from "./storage/r2";
+import { blobImages } from "./storage/blob";
 
 export const IMAGE_TTL_MS = Number(process.env.IMAGE_TTL_HOURS ?? 24) * 3600_000;
 export const FREE_CHECKS = Number(process.env.FREE_CHECKS_PER_DAY ?? 3);
@@ -26,10 +32,12 @@ function onServerless() {
 
 function dataStore(): DataStore {
   if (data) return data;
+  const pg = process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (url && key) data = supabaseData(url, key);
-  else if (onServerless()) throw new Error("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY: local disk storage does not work on serverless hosts.");
+  if (pg) data = postgresData(pg);
+  else if (url && key) data = supabaseData(url, key);
+  else if (onServerless()) throw new Error("Set DATABASE_URL (Neon/Postgres) or SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY: local disk storage does not work on serverless hosts.");
   else data = localData();
   return data;
 }
@@ -38,10 +46,12 @@ function imageStore(): ImageStore {
   if (images) return images;
   const { R2_ACCOUNT_ID, R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY } = process.env;
   const endpoint = R2_ENDPOINT ?? (R2_ACCOUNT_ID ? `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : undefined);
-  if (endpoint && R2_BUCKET && R2_ACCESS_KEY_ID && R2_SECRET_ACCESS_KEY) {
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    images = blobImages(IMAGE_TTL_MS);
+  } else if (endpoint && R2_BUCKET && R2_ACCESS_KEY_ID && R2_SECRET_ACCESS_KEY) {
     images = r2Images({ endpoint, bucket: R2_BUCKET, accessKeyId: R2_ACCESS_KEY_ID, secretAccessKey: R2_SECRET_ACCESS_KEY }, IMAGE_TTL_MS);
   } else if (onServerless()) {
-    throw new Error("Set R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY: local disk storage does not work on serverless hosts.");
+    throw new Error("Connect a Vercel Blob store (BLOB_READ_WRITE_TOKEN) or set the R2_* variables: local disk storage does not work on serverless hosts.");
   } else {
     images = localImages(IMAGE_TTL_MS);
   }
@@ -52,6 +62,8 @@ function imageStore(): ImageStore {
 export const saveImage = (id: string, buf: Buffer, mime: string) => imageStore().put(id, buf, mime);
 export const loadImage = (id: string) => (isValidId(id) ? imageStore().get(id) : Promise.resolve(null));
 export const removeImage = (id: string) => imageStore().remove(id);
+/** "presigned-put" (R2), "vercel-blob", or null (post the file to /api/analyze). */
+export const directUploadMode = () => imageStore().directUpload;
 export const imageExists = (id: string) => (isValidId(id) ? imageStore().exists(id) : Promise.resolve(false));
 /** Returns a short-lived direct download URL, or null when the app should stream the bytes itself. */
 export const presignDownload = (id: string) => {
