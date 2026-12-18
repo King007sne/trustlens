@@ -39,7 +39,7 @@ export function buildSignals({ c2pa, metadata, ai, reverse, history }: Inputs): 
   // --- Reverse search
   if (!reverse.configured) {
     add({ id: "rev-off", group: "reverse", status: "info", weight: 0, label: "Reverse image search not enabled",
-      detail: "Add a SerpApi key to check whether this photo was lifted from elsewhere online." });
+      detail: "Automatic search is off. Use the buttons below to check Google Lens, TinEye, Bing and Yandex for copies of this photo." });
   } else if (reverse.skippedReason || reverse.error) {
     add({ id: "rev-skip", group: "reverse", status: "info", weight: 0, label: "Reverse search skipped", detail: reverse.skippedReason ?? reverse.error! });
   } else if (reverse.matches.length >= 3) {

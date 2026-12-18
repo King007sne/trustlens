@@ -38,6 +38,17 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return { title: `${r.headline} · Trust score ${r.score} · TrustLens`, description: r.summary };
 }
 
+/** Reverse-image-search pages that accept an image address. */
+function reverseSearchLinks(imageUrl: string): [string, string][] {
+  const u = encodeURIComponent(imageUrl);
+  return [
+    ["Google Lens", `https://lens.google.com/uploadbyurl?url=${u}`],
+    ["TinEye", `https://tineye.com/search?url=${u}`],
+    ["Bing", `https://www.bing.com/images/search?view=detailv2&iss=sbi&form=SBIVSP&q=imgurl:${u}`],
+    ["Yandex", `https://yandex.com/images/search?rpt=imageview&url=${u}`],
+  ];
+}
+
 export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const r = await loadReport(id);
@@ -47,6 +58,9 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
   const h = await headers();
   const origin = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") ?? `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
   const link = `${origin}/r/${r.id}`;
+  // Publicly fetchable copy of the image for search engines: the original URL, or ours while it is kept (24 h).
+  const publicImage = r.source.kind === "url" && r.source.url ? r.source.url : imageAlive ? `${origin}/api/image/${r.id}` : null;
+  const searchLinks = publicImage ? reverseSearchLinks(publicImage) : [];
   const m = r.metadata;
   const c = r.c2pa;
 
@@ -130,6 +144,23 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
                     </li>
                   ))}
                 </ul>
+                {g === "reverse" && searchLinks.length > 0 && (
+                  <div className="mt-5" data-reveal>
+                    <p className="text-sm text-taupe italic">
+                      {r.reverse.matches.length > 0 ? "Look deeper yourself:" : "Search for copies yourself, with the image already loaded:"}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      {searchLinks.map(([name, href]) => (
+                        <a key={name} href={href} target="_blank" rel="nofollow noopener noreferrer" className="btn-line" data-cursor="Search">
+                          {name} ↗
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {g === "reverse" && !publicImage && !r.reverse.configured && (
+                  <p className="mt-4 text-sm text-taupe italic">The uploaded image has been deleted (24 h), so manual search links are no longer available.</p>
+                )}
                 {g === "reverse" && r.reverse.matches.length > 0 && (
                   <ul className="mt-4 grid sm:grid-cols-2 gap-3">
                     {r.reverse.matches.map((mm, i) => (
