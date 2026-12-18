@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "TrustLens: is this image real?",
+  "version": "0.1.0",
+  "description": "Right-click any image to check it for Content Credentials, AI fingerprints and recycled scam photos.",
+  "permissions": ["contextMenus"],
+  "background": { "service_worker": "background.js" }
+}
